@@ -111,6 +111,17 @@ func listNativeAgentOperation(ctx context.Context, r operationRequest) (any, err
 	return object{"tasks": rows[:min(len(rows), int(min(uintOr(r.args["limit"], 100), 200)))], "observedAt": now()}, nil
 }
 
+func (s *service) nativeAgentTimelineTask(agent, taskID string) (object, []byte, error) {
+	if process := s.agents.process(taskID); process != nil {
+		return process.timelineSnapshot(agent)
+	}
+	task, err := s.nativeAgentTask(agent, taskID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nativeAgentTimelineFields(task), nativeAgentTrackingBytes(task), nil
+}
+
 func nativeAgentTimeline(ctx context.Context, s *service, args object) (object, error) {
 	ctx = withRuntimeCost(ctx, "taskRead", "poll")
 	taskID := str(dispatchFirstString(args["id"], args["taskId"]))
@@ -121,7 +132,7 @@ func nativeAgentTimeline(ctx context.Context, s *service, args object) (object, 
 	if !nativeAgentReadAllowed(ctx, agent, taskID) {
 		return nil, errors.New("TASK_NOT_FOUND")
 	}
-	task, err := s.nativeAgentTask(agent, taskID)
+	task, tracking, err := s.nativeAgentTimelineTask(agent, taskID)
 	if agent == "antigravity" && ctx.Value(&peerControlKey) == nil {
 		session := ""
 		if err != nil {
@@ -137,17 +148,15 @@ func nativeAgentTimeline(ctx context.Context, s *service, args object) (object, 
 	}
 	if err != nil {
 		if err.Error() == "TASK_NOT_FOUND" && ctx.Value(&peerControlKey) == nil {
-			for _, external := range nativeAgentConversationFiles(ctx, agent) {
-				if external.row["id"] == taskID {
-					return nativeAgentTranscriptTimeline(ctx, external)
-				}
+			if external, found := findNativeAgentConversation(ctx, agent, taskID); found {
+				return nativeAgentTranscriptTimeline(ctx, external)
 			}
 		}
 		return nil, err
 	}
 	var timeline taskTimeline
-	if tracking := obj(task["tracking"]); tracking != nil {
-		if err := unmarshalJSON([]byte(wire(tracking)), &timeline); err != nil {
+	if tracking != nil {
+		if err := unmarshalJSON(tracking, &timeline); err != nil {
 			return nil, err
 		}
 	}

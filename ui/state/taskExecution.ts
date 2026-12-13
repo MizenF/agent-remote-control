@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
-import { api } from '../api';
+import { readTaskTimeline, resetTimelineReads, timelineGeneration } from './timelineRead';
+import { taskCardActivity } from './taskProjection';
 import type { AgentTimeline } from '../types';
 import { createStore } from './store';
 import { trackedActivity, rememberActivityRead, restoreActivityReads } from './activityBubbles';
@@ -25,9 +26,25 @@ export function resetTaskExecutions() {
   turnPreviews.set({});
   lastRead.clear();
   reads.clear();
+  reconciliationQueue.clear();
+  reconciliationAttempts.clear();
+  previewQueue.length = 0;
+  previewBurst = 0;
+  resetTimelineReads();
 }
 export function taskExecution(agent: string, id: string) {
   return taskExecutions.get()[key(agent, id)];
+}
+
+export function taskCachedText(agent: string, id: string, turn: string) {
+  const execution = taskExecution(agent, id);
+  const rows =
+    taskTurnPreview(agent, id, turn) ??
+    taskCardActivity(execution?.entries.filter((entry) => entry.turnId === turn) ?? []).snapshot;
+  return rows
+    .filter((row) => row.role === 'agent' && row.text.trim())
+    .slice(-2)
+    .map((row) => ({ id: row.id, text: row.text.length > 4096 ? row.text.slice(0, 4095) + '…' : row.text }));
 }
 export function acceptTaskExecution(agent: string, id: string, timeline: AgentTimeline, requestedTurn?: string) {
   turnPreviews.set((old) => updateTurnPreviews(old, agent, id, timeline, requestedTurn));
@@ -95,11 +112,7 @@ export function refreshTaskExecution(
     return Promise.resolve();
   lastRead.set(identity, performance.now());
   const started = generation;
-  const read = api<AgentTimeline>('agents/conversations/timeline', 'POST', {
-    agent,
-    id,
-    ...(recent ? { recent: true } : {}),
-  })
+  const read = readTaskTimeline({ agent, id, conversation: true, recent })
     .then((timeline) => {
       if (started !== generation) return;
       if (requestedTurn && timeline.preview) throw new Error('Incomplete turn preview');
@@ -115,10 +128,60 @@ const MAX_PREVIEW_CONCURRENCY = 4;
 const PREVIEW_BACKOFF = [400, 1200];
 const previewQueue: (() => Promise<void>)[] = [];
 let activePreviews = 0;
+const MAX_RECONCILIATIONS = 2;
+const MAX_PREVIEW_BURST = 3;
+let previewBurst = 0;
+const MAX_RECONCILIATION_QUEUE = 64;
+const RECONCILIATION_INTERVAL = 10000;
+const reconciliationQueue = new Map<string, { agent: string; id: string; needs: Map<string, () => boolean> }>();
+const reconciliationAttempts = new Map<string, number>();
+const activeReconciliations = new Set<string>();
+
+// Why: source rows and activity events reconcile the same sessions; visible previews
+// get the shared slots first, and queued reconciliation rechecks current demand.
+export function scheduleTaskReconciliation(agent: string, id: string, origin: string, needed: () => boolean) {
+  if (document.hidden || !needed()) return;
+  const identity = key(agent, id);
+  const queued = reconciliationQueue.get(identity);
+  if (queued) {
+    queued.needs.set(origin, needed);
+    return;
+  }
+  if (
+    activeReconciliations.has(identity) ||
+    reads.has(identity) ||
+    performance.now() - (reconciliationAttempts.get(identity) ?? -Infinity) < RECONCILIATION_INTERVAL ||
+    reconciliationQueue.size >= MAX_RECONCILIATION_QUEUE
+  )
+    return;
+  reconciliationQueue.set(identity, { agent, id, needs: new Map([[origin, needed]]) });
+  drainPreviewQueue();
+}
 
 function drainPreviewQueue() {
-  while (activePreviews < MAX_PREVIEW_CONCURRENCY && previewQueue.length) {
-    const read = previewQueue.shift()!;
+  while (activePreviews < MAX_PREVIEW_CONCURRENCY) {
+    const reconcile = activeReconciliations.size < MAX_RECONCILIATIONS && reconciliationQueue.size > 0;
+    let read = reconcile && previewBurst >= MAX_PREVIEW_BURST ? undefined : previewQueue.shift();
+    if (read) previewBurst = Math.min(previewBurst + 1, MAX_PREVIEW_BURST);
+    if (!read && reconcile) {
+      const next = reconciliationQueue.entries().next().value;
+      if (!next) return;
+      const [identity, job] = next;
+      reconciliationQueue.delete(identity);
+      if (document.hidden || reads.has(identity) || ![...job.needs.values()].some((needed) => needed())) continue;
+      reconciliationAttempts.delete(identity);
+      reconciliationAttempts.set(identity, performance.now());
+      if (reconciliationAttempts.size > 256) reconciliationAttempts.delete(reconciliationAttempts.keys().next().value!);
+      activeReconciliations.add(identity);
+      previewBurst = 0;
+      read = () =>
+        refreshTaskExecution(job.agent, job.id)
+          .catch(() => {})
+          .finally(() => {
+            activeReconciliations.delete(identity);
+          });
+    }
+    if (!read) return;
     activePreviews++;
     void read().finally(() => {
       activePreviews--;
@@ -150,6 +213,7 @@ export function useTaskPreview(
   turn?: string | null,
   scoped = false,
 ) {
+  const sourceGeneration = timelineGeneration.use();
   const [failed, setFailed] = useState(false);
   const retryRead = useRef<() => void>(undefined);
   const retry = useCallback(() => retryRead.current?.(), []);
@@ -273,6 +337,6 @@ export function useTaskPreview(
       clearInterval(timer);
       document.removeEventListener('visibilitychange', read);
     };
-  }, [agent, id, enabled, card, settled, turn, scoped]);
+  }, [agent, id, enabled, card, settled, turn, scoped, sourceGeneration]);
   return { failed, retry };
 }

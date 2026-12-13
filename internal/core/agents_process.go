@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/whzxc/agent-remote-control/internal/canonjson"
 	"github.com/whzxc/agent-remote-control/internal/platform"
 )
 
@@ -434,6 +435,32 @@ func (p *nativeAgentProcess) snapshot() object {
 		snap["consumerFault"] = clone(p.consumerFault)
 	}
 	return snap
+}
+
+// Why: a timeline read needs only a few task fields and the same published
+// tracking snapshot, not a full copy of output, host state and interactions.
+func nativeAgentTimelineFields(task object) object {
+	return selectFields(task, "agent", "status", "runtimeSource", "archived", "sessionId")
+}
+
+func nativeAgentTrackingBytes(task object) []byte {
+	if tracking := obj(task["tracking"]); tracking != nil {
+		data, err := canonjson.Marshal(tracking)
+		if err != nil {
+			panic(err)
+		}
+		return data
+	}
+	return nil
+}
+
+func (p *nativeAgentProcess) timelineSnapshot(agent string) (object, []byte, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if agent != "" && p.task["agent"] != agent {
+		return nil, nil, errors.New("TASK_AGENT_MISMATCH")
+	}
+	return clone(nativeAgentTimelineFields(p.task)), nativeAgentTrackingBytes(p.task), nil
 }
 
 func (p *nativeAgentProcess) signal() <-chan struct{} {

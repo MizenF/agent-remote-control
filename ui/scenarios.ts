@@ -171,6 +171,20 @@ function readTimeline(timeline: AgentTimeline, recent: boolean) {
   });
 }
 export function scenarioResponse(path: string, method: string, body?: unknown): unknown {
+  const perf = responses.perfTimelineReads as { path: string; body: unknown }[] | undefined;
+  if (perf) {
+    if (path === 'fixture/perf-read-count' && method === 'POST') return perf.splice(0);
+    if (path === 'fixture/perf-read-delay' && method === 'POST') {
+      responses.perfTimelineDelay = (body as { ms: number }).ms;
+      return {};
+    }
+    if (path === 'agents/conversations/timeline' || path.startsWith('agents/timeline/')) {
+      perf.push({ path, body });
+      const value = respondToScenario(path, method, body);
+      const delay = Number(responses.perfTimelineDelay) || 0;
+      return delay > 0 ? new Promise((resolve) => setTimeout(() => resolve(value), delay)) : value;
+    }
+  }
   const reads = responses.livePreviewReads as boolean[] | undefined;
   if (reads) {
     if (path === 'fixture/live-preview-reads' && method === 'POST') {
@@ -1511,6 +1525,8 @@ export async function installScenario(name: string) {
   responses.slowDock = fixture.slowDock;
   responses.timelineRecent = name === 'timeline-recent' || name === 'source-panel-live-preview';
   responses.livePreviewReads = name === 'source-panel-live-preview' ? [] : undefined;
+  responses.perfTimelineReads = name === 'timeline-read-perf' ? [] : undefined;
+  responses.perfTimelineDelay = 0;
   responses.statusUnavailable = fixture.statusUnavailable;
   responses.hubHealth = hubHealth;
   responses.expectedRemote = expectedRemote;

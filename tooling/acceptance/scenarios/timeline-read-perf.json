@@ -1,0 +1,84 @@
+{
+  "theme": "dark",
+  "language": "en",
+  "agents": [
+    "codex",
+    "claude",
+    "antigravity",
+    "cline"
+  ],
+  "tasks": [
+    {
+      "agent": "codex",
+      "phase": "command",
+      "title": "Synthetic codex performance task",
+      "headline": "Synthetic running task",
+      "entries": [
+        {
+          "type": "user",
+          "status": "completed",
+          "text": "Synthetic request codex"
+        },
+        {
+          "type": "text",
+          "status": "completed",
+          "text": "Synthetic cached body codex"
+        }
+      ]
+    },
+    {
+      "agent": "claude",
+      "phase": "command",
+      "title": "Synthetic claude performance task",
+      "headline": "Synthetic running task",
+      "entries": [
+        {
+          "type": "user",
+          "status": "completed",
+          "text": "Synthetic request claude"
+        },
+        {
+          "type": "text",
+          "status": "completed",
+          "text": "Synthetic cached body claude"
+        }
+      ]
+    },
+    {
+      "agent": "antigravity",
+      "phase": "command",
+      "title": "Synthetic antigravity performance task",
+      "headline": "Synthetic running task",
+      "entries": [
+        {
+          "type": "user",
+          "status": "completed",
+          "text": "Synthetic request antigravity"
+        },
+        {
+          "type": "text",
+          "status": "completed",
+          "text": "Synthetic cached body antigravity"
+        }
+      ]
+    },
+    {
+      "agent": "cline",
+      "phase": "command",
+      "title": "Synthetic cline performance task",
+      "headline": "Synthetic running task",
+      "entries": [
+        {
+          "type": "user",
+          "status": "completed",
+          "text": "Synthetic request cline"
+        },
+        {
+          "type": "text",
+          "status": "completed",
+          "text": "Synthetic cached body cline"
+        }
+      ]
+    }
+  ]
+}

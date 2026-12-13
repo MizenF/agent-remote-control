@@ -29,7 +29,10 @@ export const checks: ScenarioCheck[] = [
       const detail = page.locator('.task-timeline');
       await reads();
       await clickCard(active);
-      await detail.getByText('Synthetic running answer', { exact: true }).waitFor({ timeout: 10000 });
+      await detail
+        .locator('.task-turn')
+        .getByText('Synthetic running answer', { exact: true })
+        .waitFor({ timeout: 10000 });
       const initial = await reads();
       if (!initial.includes(true)) throw new Error('Selected live turn did not request recent preview');
       if ((await detail.locator('.task-turn').count()) !== 1)
